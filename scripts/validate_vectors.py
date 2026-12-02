@@ -1088,6 +1088,40 @@ def check_session_binding(name: str, data) -> None:
         errors.append(f"{name}: retention_secs must be twice skew_secs")
 
 
+def check_list_judge(name: str, data) -> None:
+    """Recompute every verdict of list_judge_v1.json with the reference of
+    list_judge_ref.py (warren-contract ListJudge and ListVersion)."""
+    import list_judge_ref
+
+    if data.get("schema") != "list_judge/v1":
+        errors.append(f"{name}: schema is not list_judge/v1")
+    if data.get("stale_mark_max_age_secs") != list_judge_ref.STALE_MARK_MAX_AGE_SECS:
+        errors.append(f"{name}: stale_mark_max_age_secs is not the contract's 600")
+    if data.get("candidacy_semantics") != list_judge_ref.CANDIDACY_SEMANTICS:
+        errors.append(f"{name}: candidacy_semantics is not the contract's")
+    cases = data.get("cases", [])
+    if not cases:
+        errors.append(f"{name}: no cases")
+    for case in cases:
+        label = case.get("name", "?")
+        try:
+            got = list_judge_ref.candidacies(case)
+            for asked in case["expect"]:
+                if asked["candidacy"] not in list_judge_ref.CANDIDACY_SEMANTICS:
+                    errors.append(f"{name}: {label} names an unknown candidacy")
+                elif got[asked["key_hex"]] != asked["candidacy"]:
+                    errors.append(f"{name}: {label} expects a verdict the rule does not give")
+        except (KeyError, TypeError) as exc:
+            errors.append(f"{name}: {label} is malformed ({exc!r})")
+    for case in data.get("list_version_cases", []):
+        label = case.get("name", "?")
+        try:
+            if list_judge_ref.is_newer(case["candidate"], case["held"]) != case["is_newer"]:
+                errors.append(f"{name}: {label} expects an ordering the rule does not give")
+        except (KeyError, TypeError) as exc:
+            errors.append(f"{name}: {label} is malformed ({exc!r})")
+
+
 def main() -> int:
     vector_files = sorted(ROOT.glob("*.json"))
     if not vector_files:
@@ -1127,6 +1161,8 @@ def main() -> int:
             check_control_discriminants(file.name, data)
         if file.name == "session_binding_v1.json":
             check_session_binding(file.name, data)
+        if file.name == "list_judge_v1.json":
+            check_list_judge(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
 
