@@ -1058,18 +1058,18 @@
     {
       "name": "a_list_key_spelled_upper_case_is_the_same_node",
       "directory_keys_hex": [
-        "0101010101010101010101010101010101010101010101010101010101010101",
-        "0202020202020202020202020202020202020202020202020202020202020202"
+        "abababababababababababababababababababababababababababababababab",
+        "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
       ],
       "list": [
         {
-          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "key_hex": "abababababababababababababababababababababababababababababababab",
           "active": true,
           "weight": 100,
           "stale": false
         },
         {
-          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "key_hex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "active": false,
           "weight": 100,
           "stale": false
@@ -1079,11 +1079,11 @@
       "list_expired": false,
       "expect": [
         {
-          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "key_hex": "abababababababababababababababababababababababababababababababab",
           "candidacy": "candidate"
         },
         {
-          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "key_hex": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
           "candidacy": "withdrawn"
         }
       ],

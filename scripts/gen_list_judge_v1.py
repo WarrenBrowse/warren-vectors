@@ -132,9 +132,10 @@ CASES = [
          [(1, "withdrawn"), (2, "candidate")]),
     # Hex spelling: a port that takes keys as text must read them whatever
     # their case. The list's keys are handed to it upper-case.
+    # Keys made of letters, so upper-casing them changes the text a port reads.
     case("a_list_key_spelled_upper_case_is_the_same_node",
-         fleet(2), [(1, LIVE), (2, DRAINED)], 30, False,
-         [(1, "candidate"), (2, "withdrawn")], spell_list_keys="upper"),
+         [0xAB, 0xCD], [(0xAB, LIVE), (0xCD, DRAINED)], 30, False,
+         [(0xAB, "candidate"), (0xCD, "withdrawn")], spell_list_keys="upper"),
     # A directory naming no node: nothing it lists is dialled.
     case("an_empty_directory_names_nothing_to_dial",
          [], [(1, LIVE), (2, LIVE)], 30, False,
