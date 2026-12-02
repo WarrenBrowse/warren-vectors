@@ -1,6 +1,6 @@
 {
   "schema": "list_judge/v1",
-  "_comment": "The signed exit list judged over the signed multi-hop directory (warren-contract warren-discovery candidacy.rs, ListJudge and ListVersion): for each case, the directory's node keys, the list's entries with their marks, the list's age in seconds since it was read from the API (null when the read time is unknown, which believes no stale mark), whether the list is past its signed expiry, and the verdict for each key asked about. candidacy_semantics says what each verdict lets a selection do. A list carries no stale field on /v1/exits (v10), where every node reads stale false. Keys are synthetic.",
+  "_comment": "The signed exit list judged over the signed multi-hop directory (warren-contract warren-discovery candidacy.rs, ListJudge and ListVersion): for each case, the directory's node keys, the list's entries with their marks, the list's age in seconds since it was read from the API (null when the read time is unknown, which believes no stale mark), whether the list is past its signed expiry, and the verdict for each key asked about. A case with spell_list_keys \"upper\" hands its list's keys upper-case to a port that takes keys as text. A key listed twice is judged by its later entry. candidacy_semantics says what each verdict lets a selection do. A list carries no stale field on /v1/exits (v10), where every node reads stale false. Keys are synthetic.",
   "stale_mark_max_age_secs": 600,
   "candidacy_semantics": {
     "candidate": {
@@ -973,6 +973,148 @@
         },
         {
           "key_hex": "0303030303030303030303030303030303030303030303030303030303030303",
+          "candidacy": "withdrawn"
+        }
+      ]
+    },
+    {
+      "name": "a_key_listed_twice_is_judged_by_its_later_entry",
+      "directory_keys_hex": [
+        "0101010101010101010101010101010101010101010101010101010101010101",
+        "0202020202020202020202020202020202020202020202020202020202020202"
+      ],
+      "list": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "active": true,
+          "weight": 100,
+          "stale": true
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        },
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        }
+      ],
+      "list_age_secs": 30,
+      "list_expired": false,
+      "expect": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "candidacy": "candidate"
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "candidacy": "candidate"
+        }
+      ]
+    },
+    {
+      "name": "a_key_listed_twice_withdrawn_last_is_withdrawn",
+      "directory_keys_hex": [
+        "0101010101010101010101010101010101010101010101010101010101010101",
+        "0202020202020202020202020202020202020202020202020202020202020202"
+      ],
+      "list": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        },
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "active": false,
+          "weight": 100,
+          "stale": false
+        }
+      ],
+      "list_age_secs": 30,
+      "list_expired": false,
+      "expect": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "candidacy": "withdrawn"
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "candidacy": "candidate"
+        }
+      ]
+    },
+    {
+      "name": "a_list_key_spelled_upper_case_is_the_same_node",
+      "directory_keys_hex": [
+        "0101010101010101010101010101010101010101010101010101010101010101",
+        "0202020202020202020202020202020202020202020202020202020202020202"
+      ],
+      "list": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "active": false,
+          "weight": 100,
+          "stale": false
+        }
+      ],
+      "list_age_secs": 30,
+      "list_expired": false,
+      "expect": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "candidacy": "candidate"
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "candidacy": "withdrawn"
+        }
+      ],
+      "spell_list_keys": "upper"
+    },
+    {
+      "name": "an_empty_directory_names_nothing_to_dial",
+      "directory_keys_hex": [],
+      "list": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
+          "active": true,
+          "weight": 100,
+          "stale": false
+        }
+      ],
+      "list_age_secs": 30,
+      "list_expired": false,
+      "expect": [
+        {
+          "key_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+          "candidacy": "withdrawn"
+        },
+        {
+          "key_hex": "0202020202020202020202020202020202020202020202020202020202020202",
           "candidacy": "withdrawn"
         }
       ]

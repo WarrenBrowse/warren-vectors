@@ -1104,6 +1104,8 @@ def check_list_judge(name: str, data) -> None:
         errors.append(f"{name}: no cases")
     for case in cases:
         label = case.get("name", "?")
+        if case.get("spell_list_keys", "lower") not in ("lower", "upper"):
+            errors.append(f"{name}: {label} spells its list keys neither lower nor upper")
         try:
             got = list_judge_ref.candidacies(case)
             for asked in case["expect"]:

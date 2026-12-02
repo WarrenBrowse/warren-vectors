@@ -28,8 +28,8 @@ def key(k: int) -> str:
     return f"{k:02x}" * 32
 
 
-def case(name, directory, listed, age, expired, expect):
-    return {
+def case(name, directory, listed, age, expired, expect, spell_list_keys=None):
+    out = {
         "name": name,
         "directory_keys_hex": [key(k) for k in directory],
         "list": [{"key_hex": key(k), **marks} for k, marks in listed],
@@ -37,6 +37,9 @@ def case(name, directory, listed, age, expired, expect):
         "list_expired": expired,
         "expect": [{"key_hex": key(k), "candidacy": verdict} for k, verdict in expect],
     }
+    if spell_list_keys is not None:
+        out["spell_list_keys"] = spell_list_keys
+    return out
 
 
 def fleet(n):
@@ -119,6 +122,23 @@ CASES = [
     case("a_drain_or_a_zero_weight_withdraws_while_marks_are_ignored",
          fleet(3), [(1, LIVE), (2, DRAINED), (3, PARKED)], None, False,
          [(1, "candidate"), (2, "withdrawn"), (3, "withdrawn")]),
+    # A key listed twice: the later entry is the one judged, in every port
+    # (a map built from the list in order).
+    case("a_key_listed_twice_is_judged_by_its_later_entry",
+         fleet(2), [(1, DEAD), (2, LIVE), (1, LIVE)], 30, False,
+         [(1, "candidate"), (2, "candidate")]),
+    case("a_key_listed_twice_withdrawn_last_is_withdrawn",
+         fleet(2), [(1, LIVE), (2, LIVE), (1, DRAINED)], 30, False,
+         [(1, "withdrawn"), (2, "candidate")]),
+    # Hex spelling: a port that takes keys as text must read them whatever
+    # their case. The list's keys are handed to it upper-case.
+    case("a_list_key_spelled_upper_case_is_the_same_node",
+         fleet(2), [(1, LIVE), (2, DRAINED)], 30, False,
+         [(1, "candidate"), (2, "withdrawn")], spell_list_keys="upper"),
+    # A directory naming no node: nothing it lists is dialled.
+    case("an_empty_directory_names_nothing_to_dial",
+         [], [(1, LIVE), (2, LIVE)], 30, False,
+         [(1, "withdrawn"), (2, "withdrawn")]),
 ]
 
 
@@ -151,7 +171,9 @@ DOCUMENT = {
         "entries with their marks, the list's age in seconds since it was read "
         "from the API (null when the read time is unknown, which believes no "
         "stale mark), whether the list is past its signed expiry, and the "
-        "verdict for each key asked about. candidacy_semantics says what each "
+        "verdict for each key asked about. A case with spell_list_keys \"upper\" "
+        "hands its list's keys upper-case to a port that takes keys as text. A key "
+        "listed twice is judged by its later entry. candidacy_semantics says what each "
         "verdict lets a selection do. A list carries no stale field on /v1/exits "
         "(v10), where every node reads stale false. Keys are synthetic."
     ),
