@@ -1,0 +1,41 @@
+{
+  "_comment": "The KemSuite registry v1 (warrenguard-suite): the u16 id each sealing suite is known by in every implementation, its stable text id, the multi-hop frame version byte the suite seals with, and whether it is implemented or only reserved. Ids are ordered by strength: a higher id is a stronger suite, and a sender seals with the strongest suite the recipient offers at or above its floor. A reserved id names no implemented suite: a reader refuses it like an unknown id. Also pins the setup refusal an exit sends when the suite a setup was sealed with is below its floor: SetupRefused (tag 20 of session_binding_v1.json) with reason code 4, which a client reads as an update requirement.",
+  "schema": "kem_suite/v1",
+  "registry": [
+    {
+      "_comment": "DHKEM(X25519, HKDF-SHA256), the classical /v1 seal (RFC 9180)",
+      "id": 1,
+      "text_id": "dhkem-x25519-hkdf-sha256",
+      "status": "implemented",
+      "frame_version": 1
+    },
+    {
+      "_comment": "X-Wing (X25519 + ML-KEM-768, draft-connolly-cfrg-xwing-kem), the post-quantum hybrid /v2 seal",
+      "id": 2,
+      "text_id": "xwing-mlkem768-x25519",
+      "status": "implemented",
+      "frame_version": 2
+    },
+    {
+      "_comment": "reserved for ML-KEM-1024 with P-384; not implemented, refused like an unknown id",
+      "id": 3,
+      "text_id": null,
+      "status": "reserved",
+      "frame_version": null
+    }
+  ],
+  "unknown_ids": [0, 4, 65535],
+  "strongest_implemented": 2,
+  "control": {
+    "_comment": "marker 0xC0, version 0x03, postcard payload",
+    "vectors": [
+      {
+        "_comment": "tag 20, code 4: the setup was sealed with a suite below the exit's floor; the client must be updated to seal with a stronger one",
+        "name": "setup_refused_seal_suite",
+        "discriminant": 20,
+        "reason_code": 4,
+        "bytes_hex": "c0031404"
+      }
+    ]
+  }
+}

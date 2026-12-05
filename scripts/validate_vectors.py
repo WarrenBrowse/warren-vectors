@@ -1088,6 +1088,43 @@ def check_session_binding(name: str, data) -> None:
         errors.append(f"{name}: retention_secs must be twice skew_secs")
 
 
+def check_kem_suite(name: str, data) -> None:
+    """Pin the KemSuite registry: ids 1 upward with no gap, every implemented
+    suite below every reserved one (ids order by strength), one frame version
+    per implemented suite, and the seal-floor refusal as SetupRefused code 4."""
+    if data.get("schema") != "kem_suite/v1":
+        errors.append(f"{name}: schema is not kem_suite/v1")
+    registry = data.get("registry", [])
+    ids = [entry.get("id") for entry in registry]
+    if ids != list(range(1, len(ids) + 1)):
+        errors.append(f"{name}: registry ids must run from 1 with no gap, got {ids}")
+    statuses = [entry.get("status") for entry in registry]
+    if any(s not in ("implemented", "reserved") for s in statuses):
+        errors.append(f"{name}: a registry status is neither implemented nor reserved")
+    if "reserved" in statuses and "implemented" in statuses[statuses.index("reserved"):]:
+        errors.append(f"{name}: an implemented suite follows a reserved id")
+    implemented = [e for e in registry if e.get("status") == "implemented"]
+    for entry in registry:
+        implemented_entry = entry.get("status") == "implemented"
+        if implemented_entry != isinstance(entry.get("frame_version"), int):
+            errors.append(f"{name}: id {entry.get('id')} frame_version must be set exactly when implemented")
+        if implemented_entry != isinstance(entry.get("text_id"), str):
+            errors.append(f"{name}: id {entry.get('id')} text_id must be set exactly when implemented")
+    versions = [e["frame_version"] for e in implemented if isinstance(e.get("frame_version"), int)]
+    if len(set(versions)) != len(versions):
+        errors.append(f"{name}: two implemented suites share a frame version")
+    if implemented and data.get("strongest_implemented") != implemented[-1].get("id"):
+        errors.append(f"{name}: strongest_implemented is not the highest implemented id")
+    if set(data.get("unknown_ids", [])) & set(ids):
+        errors.append(f"{name}: an unknown id is in the registry")
+    control = data.get("control", {})
+    check_control_discriminants(name, control)
+    for vector in control.get("vectors", []):
+        raw = bytes.fromhex(vector.get("bytes_hex", ""))
+        if raw != bytes([0xC0, 0x03, 20, vector.get("reason_code", -1) & 0xFF]):
+            errors.append(f"{name}: {vector.get('name')} is not SetupRefused with its reason_code")
+
+
 def check_list_judge(name: str, data) -> None:
     """Recompute every verdict of list_judge_v1.json with the reference of
     list_judge_ref.py (warren-contract ListJudge and ListVersion)."""
@@ -1165,6 +1202,8 @@ def main() -> int:
             check_session_binding(file.name, data)
         if file.name == "list_judge_v1.json":
             check_list_judge(file.name, data)
+        if file.name == "kem_suite_v1.json":
+            check_kem_suite(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
 
