@@ -1104,12 +1104,27 @@ def check_kem_suite(name: str, data) -> None:
     if "reserved" in statuses and "implemented" in statuses[statuses.index("reserved"):]:
         errors.append(f"{name}: an implemented suite follows a reserved id")
     implemented = [e for e in registry if e.get("status") == "implemented"]
+    text_id_grammar = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
     for entry in registry:
         implemented_entry = entry.get("status") == "implemented"
-        if implemented_entry != isinstance(entry.get("frame_version"), int):
-            errors.append(f"{name}: id {entry.get('id')} frame_version must be set exactly when implemented")
-        if implemented_entry != isinstance(entry.get("text_id"), str):
+        for field in ("frame_version", "public_key_len", "ciphertext_len"):
+            value = entry.get(field)
+            if implemented_entry != (isinstance(value, int) and value > 0):
+                errors.append(f"{name}: id {entry.get('id')} {field} must be set exactly when implemented")
+        text_id = entry.get("text_id")
+        if implemented_entry != isinstance(text_id, str):
             errors.append(f"{name}: id {entry.get('id')} text_id must be set exactly when implemented")
+        elif isinstance(text_id, str) and not text_id_grammar.match(text_id):
+            errors.append(f"{name}: id {entry.get('id')} text_id is not lowercase with underscores")
+        families = entry.get("families")
+        valid_families = isinstance(families, list) and families and all(
+            isinstance(f, str) and text_id_grammar.match(f) for f in families
+        )
+        if implemented_entry != bool(valid_families):
+            errors.append(f"{name}: id {entry.get('id')} families must be set exactly when implemented")
+    text_ids = [e.get("text_id") for e in implemented]
+    if len(set(text_ids)) != len(text_ids):
+        errors.append(f"{name}: two implemented suites share a text id")
     versions = [e["frame_version"] for e in implemented if isinstance(e.get("frame_version"), int)]
     if len(set(versions)) != len(versions):
         errors.append(f"{name}: two implemented suites share a frame version")

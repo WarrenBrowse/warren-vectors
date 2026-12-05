@@ -1,19 +1,25 @@
 {
-  "_comment": "The KemSuite registry v1 (warrenguard-suite): the u16 id each sealing suite is known by in every implementation, its stable text id, the multi-hop frame version byte the suite seals with, and whether it is implemented or only reserved. Ids are ordered by strength: a higher id is a stronger suite, and a sender seals with the strongest suite the recipient offers at or above its floor. A reserved id names no implemented suite: a reader refuses it like an unknown id. Also pins the setup refusal an exit sends when the suite a setup was sealed with is below its floor: SetupRefused (tag 20 of session_binding_v1.json) with reason code 4, which a client reads as an update requirement.",
+  "_comment": "The KemSuite registry v1 (warrenguard-suite): the u16 id each sealing suite is known by in every implementation, its stable text id (lowercase with underscores; JSON documents and files carry the text id, compact binary frames the number), the primitive families it rests on, the lengths of its public key and ciphertext (read from here, never written as a constant), the multi-hop frame version byte the suite seals with, and whether it is implemented or only reserved. A suite id names a whole construction (key encapsulation, combiner, key derivation, authenticated cipher). Ids are ordered by strength: a higher id is a stronger suite, and a sender seals with the strongest suite the recipient offers at or above its floor. A reserved id names no implemented suite: a reader refuses it like an unknown id. Also pins the setup refusal an exit sends when the suite a setup was sealed with is below its floor: SetupRefused (tag 20 of session_binding_v1.json) with reason code 4, which a client reads as an update requirement.",
   "schema": "kem_suite/v1",
   "registry": [
     {
-      "_comment": "DHKEM(X25519, HKDF-SHA256), the classical /v1 seal (RFC 9180)",
+      "_comment": "the /v1 seal: HPKE (RFC 9180) with DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305. Public key: the X25519 key; ciphertext: the encapsulated key",
       "id": 1,
-      "text_id": "dhkem-x25519-hkdf-sha256",
+      "text_id": "hpke_x25519_sha256_chacha20poly1305",
       "status": "implemented",
+      "families": ["curve25519"],
+      "public_key_len": 32,
+      "ciphertext_len": 32,
       "frame_version": 1
     },
     {
-      "_comment": "X-Wing (X25519 + ML-KEM-768, draft-connolly-cfrg-xwing-kem), the post-quantum hybrid /v2 seal",
+      "_comment": "the /v2 seal: X-Wing (X25519 + ML-KEM-768, draft-connolly-cfrg-xwing-kem), HKDF-SHA256 over the shared secret and ChaCha20-Poly1305. Public key: the ML-KEM-768 encapsulation key (1184) and the X25519 key (32); ciphertext: the ML-KEM-768 ciphertext (1088) and the X25519 encapsulated key (32)",
       "id": 2,
-      "text_id": "xwing-mlkem768-x25519",
+      "text_id": "xwing_sha256_chacha20poly1305",
       "status": "implemented",
+      "families": ["module_lattices", "curve25519"],
+      "public_key_len": 1216,
+      "ciphertext_len": 1120,
       "frame_version": 2
     },
     {
@@ -21,6 +27,9 @@
       "id": 3,
       "text_id": null,
       "status": "reserved",
+      "families": null,
+      "public_key_len": null,
+      "ciphertext_len": null,
       "frame_version": null
     }
   ],
