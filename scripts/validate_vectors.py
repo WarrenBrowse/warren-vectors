@@ -1326,6 +1326,81 @@ def check_succession(name: str, data) -> None:
             errors.append(f"{name}: {obj['name']} verdict does not match")
 
 
+def _check_release_signer(name: str, label: str, signer, body: bytes, signature_hex: str) -> None:
+    """The signer's key derives from its seed and class, and its signature over
+    the body reproduces from its hedging bytes."""
+    import release_sig_ref as rel
+    import sigsuite_ref as ref
+
+    material = ref.derive(bytes.fromhex(signer["seed_hex"]), signer["class"], rel.ANCHOR_ALG, "objects")
+    pk = ref.public_key(rel.ANCHOR_ALG, material)
+    if pk.hex() != signer["public_key_hex"] or ref.key_id(rel.ANCHOR_ALG, pk).hex() != signer["key_id_hex"]:
+        errors.append(f"{name}: {label} signer key does not derive from its seed")
+    sig = ref.sign(rel.ANCHOR_ALG, material, ref.bound_message(body), bytes.fromhex(signer["rnd_hex"]))
+    if sig.hex() != signature_hex:
+        errors.append(f"{name}: {label} signature does not reproduce")
+
+
+def _release_refusal(got) -> dict:
+    return {"refused": got[1]} if got[2] is None else {"refused": got[1], "reason": got[2]}
+
+
+def check_release_manifest_v2(name: str, data) -> None:
+    """Recompute every exit release and wclaude manifest verdict with
+    release_sig_ref, and the signer's key and signature of each."""
+    import release_sig_ref as rel
+
+    if data.get("schema") != "release_manifest/v2":
+        errors.append(f"{name}: schema is not release_manifest/v2")
+    exit_release = data["exit_release"]
+    if rel.exit_v2_body(exit_release["fields"]).hex() != exit_release["body_hex"]:
+        errors.append(f"{name}: exit_release body does not recompute")
+    if exit_release["domain_hex"] != rel.EXIT_RELEASE_DOMAIN.hex():
+        errors.append(f"{name}: exit_release domain is not the reference's")
+    _check_release_signer(name, "exit_release", exit_release["signer"], bytes.fromhex(exit_release["body_hex"]),
+                          exit_release["signature_hex"])
+    anchor = _sig_anchor_keys(exit_release["anchor"])
+    for case in exit_release["cases"]:
+        for mode in ("either", "set_required"):
+            got = rel.exit_verdict(case["manifest_json"], exit_release["legacy_pin_hex"], anchor, mode)
+            want = {"accepted": got[1]} if got[0] == "accept" else _release_refusal(got)
+            if want != case[mode]:
+                errors.append(f"{name}: exit_release {case['name']} {mode} verdict does not match")
+    wclaude = data["wclaude_update"]
+    if wclaude["domain_hex"] != rel.WCLAUDE_MANIFEST_DOMAIN.hex():
+        errors.append(f"{name}: wclaude_update domain is not the reference's")
+    _check_release_signer(name, "wclaude_update", wclaude["signer"], bytes.fromhex(wclaude["body_hex"]),
+                          wclaude["signature_hex"])
+    anchor = _sig_anchor_keys(wclaude["anchor"])
+    for case in wclaude["cases"]:
+        got = rel.wclaude_verdict(bytes.fromhex(case["manifest_hex"]), case["sigset_json"], anchor)
+        want = "accepted" if got[0] == "accept" else _release_refusal(got)
+        if want != case["verdict"]:
+            errors.append(f"{name}: wclaude_update {case['name']} verdict does not match")
+
+
+def check_update_metadata_hybrid(name: str, data) -> None:
+    """Recompute the canonical bytes, the body, the signer, and every verdict
+    of the hybrid update metadata with release_sig_ref."""
+    import release_sig_ref as rel
+
+    if data.get("schema") != "update_metadata_hybrid/v1":
+        errors.append(f"{name}: schema is not update_metadata_hybrid/v1")
+    if data["domain_hex"] != rel.UPDATE_METADATA_DOMAIN.hex():
+        errors.append(f"{name}: domain is not the reference's")
+    if rel.canonical(data["signed"]).hex() != data["canonical_hex"] or rel.metadata_body(data["signed"]).hex() != data["body_hex"]:
+        errors.append(f"{name}: canonical bytes or body do not recompute")
+    _check_release_signer(name, "update_metadata", data["signer"], bytes.fromhex(data["body_hex"]), data["signature_hex"])
+    anchor = _sig_anchor_keys(data["anchor"])
+    for case in data["cases"]:
+        got = rel.metadata_verdict(case["metadata_json"], data["legacy_pins_hex"], anchor)
+        if got != {"either": case["either"], "composite_required": case["composite_required"]}:
+            errors.append(f"{name}: {case['name']} verdict does not match ({got})")
+        for entry in json.loads(case["metadata_json"])["signatures"]:
+            if not all(isinstance(entry.get(k), str) for k in ("keytype", "keyid", "sig")):
+                errors.append(f"{name}: {case['name']} has an entry a previous client cannot read")
+
+
 def check_key_derivation(name: str, data) -> None:
     """The frozen account derivation recomputes from each phrase and input."""
     import gen_bip39_wordlists_v1 as bip39
@@ -1443,6 +1518,10 @@ def main() -> int:
             check_succession(file.name, data)
         if file.name == "key_derivation_v1.json":
             check_key_derivation(file.name, data)
+        if file.name == "release_manifest_v2.json":
+            check_release_manifest_v2(file.name, data)
+        if file.name == "update_metadata_hybrid.json":
+            check_update_metadata_hybrid(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
 
