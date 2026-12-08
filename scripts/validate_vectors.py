@@ -1326,13 +1326,13 @@ def check_succession(name: str, data) -> None:
             errors.append(f"{name}: {obj['name']} verdict does not match")
 
 
-def check_key_derivation_draft(name: str, data) -> None:
-    """The draft account derivation still recomputes, and still says draft."""
+def check_key_derivation(name: str, data) -> None:
+    """The frozen account derivation recomputes from each phrase and input."""
     import gen_bip39_wordlists_v1 as bip39
     import sigsuite_ref as ref
 
-    if data.get("status") != "draft" or data.get("schema") != "key_derivation/draft":
-        errors.append(f"{name}: a draft must say it is a draft")
+    if data.get("schema") != "key_derivation/v1" or "status" in data:
+        errors.append(f"{name}: schema must be key_derivation/v1, with no draft status")
     for vector in data.get("vectors", []):
         seed64 = bip39.seed(vector["mnemonic"])
         wallet = seed64[:32]
@@ -1441,12 +1441,13 @@ def main() -> int:
             check_sigset(file.name, data)
         if file.name == "succession_v1.json":
             check_succession(file.name, data)
+        if file.name == "key_derivation_v1.json":
+            check_key_derivation(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
 
-    draft = ROOT / "drafts" / "key_derivation_v1.draft.json"
-    if draft.exists():
-        check_key_derivation_draft("drafts/" + draft.name, json.loads(draft.read_text(encoding="utf-8")))
+    if not (ROOT / "key_derivation_v1.json").exists():
+        errors.append("key_derivation_v1.json is missing: every wallet's account keys rest on it")
 
     if errors:
         for error in errors:
