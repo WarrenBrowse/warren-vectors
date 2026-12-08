@@ -140,3 +140,48 @@ def _self_test() -> None:
 
 
 _self_test()
+
+
+_IDENTITY = (0, 1, 1, 0)
+
+
+def _small_order(point) -> bool:
+    return _equal(_mul(8, point), _IDENTITY)
+
+
+def verify_strict(public: bytes, message: bytes, signature: bytes) -> bool:
+    """The strict rule of the Ed25519 half of a composite: canonical `s`; `A`
+    and `R` decode and encode back to the same bytes; neither is a
+    small-order point; and the cofactored equation [8][s]B = [8]R + [8][k]A
+    of RFC 8032 section 5.1.7."""
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    s = int.from_bytes(signature[32:], "little")
+    if s >= _Q:
+        return False
+    a = _decompress(public)
+    r = _decompress(signature[:32])
+    if a is None or r is None or _compress(a) != public or _compress(r) != signature[:32]:
+        return False
+    if _small_order(a) or _small_order(r):
+        return False
+    k = int.from_bytes(_sha512(signature[:32] + public + message), "little") % _Q
+    return _equal(_mul(8, _mul(s, _G)), _mul(8, _add(r, _mul(k, a))))
+
+
+def verify_legacy(public: bytes, message: bytes, signature: bytes) -> bool:
+    """The legacy rule of Warren's frozen formats, `verify_strict` of
+    ed25519-dalek 2.2: canonical `s`, small-order `A` and `R` refused, and the
+    cofactorless equation R = [s]B - [k]A compared on the encoding of R."""
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    s = int.from_bytes(signature[32:], "little")
+    if s >= _Q:
+        return False
+    a = _decompress(public)
+    r = _decompress(signature[:32])
+    if a is None or r is None or _small_order(a) or _small_order(r):
+        return False
+    k = int.from_bytes(_sha512(signature[:32] + public + message), "little") % _Q
+    x, y, z, t = _mul(k, a)
+    return _compress(_add(_mul(s, _G), (_P - x, y, z, _P - t))) == signature[:32]

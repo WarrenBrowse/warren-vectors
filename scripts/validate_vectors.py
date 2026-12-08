@@ -1162,6 +1162,194 @@ def check_kem_suite(name: str, data) -> None:
             errors.append(f"{name}: {vector.get('name')} is not SetupRefused with its reason_code")
 
 
+def _sig_row(row) -> dict:
+    import sigsuite_ref as ref
+
+    policy = next(k for k, v in ref.POLICIES.items() if v[0] == row["policy"])
+    if any(a not in row["accepted"] for a in row["offered"]):
+        raise ValueError("a row offers a suite it does not accept")
+    return dict(policy=policy, accepted=[ref.BY_TEXT[a] for a in row["accepted"] if a in ref.BY_TEXT], retired=row["retired"])
+
+
+def _sig_anchor_keys(keys) -> list:
+    import sigsuite_ref as ref
+
+    return [(ref.BY_TEXT[k["alg"]], k["purpose"], bytes.fromhex(k["public_key_hex"])) for k in keys]
+
+
+def check_sig_suite(name: str, data) -> None:
+    """Pin the SigAlg and SigPolicy registries to sigsuite_ref, recompute every
+    key id, the bound message and each key holder's derivation."""
+    import sigsuite_ref as ref
+
+    if data.get("schema") != "sig_suite/v1":
+        errors.append(f"{name}: schema is not sig_suite/v1")
+    families = {f["text_id"]: f["class"] for f in data.get("families", [])}
+    if families != ref.FAMILY_CLASS:
+        errors.append(f"{name}: families differ from the reference")
+    for entry in data.get("registry", []):
+        want = ref.ALGS.get(entry.get("id"))
+        got = (entry.get("text_id"), entry.get("families"), entry.get("public_key_len"),
+               entry.get("max_signature_len"), entry.get("key_material_len"))
+        if want is None or got != want[:5] or entry.get("status") != "implemented":
+            errors.append(f"{name}: registry id {entry.get('id')} differs from the reference")
+    if sorted(e.get("id") for e in data.get("registry", [])) != sorted(ref.ALGS):
+        errors.append(f"{name}: registry ids differ from the reference")
+    if set(data.get("unknown_ids", [])) & set(ref.ALGS) or set(data.get("unknown_text_ids", [])) & set(ref.BY_TEXT):
+        errors.append(f"{name}: an unknown id is in the registry")
+    for policy in data.get("policies", []):
+        if ref.POLICIES.get(policy.get("id")) != (policy.get("text_id"), policy.get("clauses")):
+            errors.append(f"{name}: policy {policy.get('id')} differs from the reference")
+    if set(data.get("unknown_policy_ids", [])) & set(ref.POLICIES):
+        errors.append(f"{name}: an unknown policy id is in the registry")
+    for kid in data.get("key_ids", []):
+        alg = ref.BY_TEXT[kid["alg"]]
+        if ref.key_id(alg, bytes.fromhex(kid["public_key_hex"])).hex() != kid["key_id_hex"]:
+            errors.append(f"{name}: key id of a {kid['alg']} key does not match")
+    bound = data.get("bound_message", {})
+    if ref.bound_message(bytes.fromhex(bound.get("body_hex", ""))).hex() != bound.get("bound_message_hex"):
+        errors.append(f"{name}: bound_message does not match")
+    for holder in data.get("holder_key_derivation", []):
+        alg = ref.BY_TEXT[holder["alg"]]
+        salt, info = ref.derivation_labels(holder["key_class"], alg, holder["purpose"])
+        material = ref.derive(bytes.fromhex(holder["seed_hex"]), holder["key_class"], alg, holder["purpose"])
+        if (salt.decode(), info.decode(), material.hex()) != (holder["hkdf_salt"], holder["hkdf_info"], holder["key_material_hex"]):
+            errors.append(f"{name}: {holder['key_class']} {holder['alg']} derivation does not match")
+        elif ref.public_key(alg, material).hex() != holder["public_key_hex"]:
+            errors.append(f"{name}: {holder['key_class']} {holder['alg']} public key does not match")
+
+
+def check_composite_sig(name: str, data) -> None:
+    """Recompute every composite verdict with sigsuite_ref (RFC 10073, empty
+    ctx) and the public key from its key material."""
+    import mldsa_ref
+    import sigsuite_ref as ref
+
+    if data.get("schema") != "composite_sig/v1":
+        errors.append(f"{name}: schema is not composite_sig/v1")
+    for combo in data.get("combinations", []):
+        alg = ref.BY_TEXT[combo["alg"]]
+        pk = bytes.fromhex(combo["public_key_hex"])
+        if ref.public_key(alg, bytes.fromhex(combo["key_material_hex"])) != pk:
+            errors.append(f"{name}: {combo['alg']} public key does not match its key material")
+        for case in combo.get("cases", []):
+            got = ref.verify(alg, pk, bytes.fromhex(case["message_hex"]), bytes.fromhex(case["signature_hex"]))
+            if got != case["valid"]:
+                errors.append(f"{name}: {combo['alg']} {case['name']} verdict does not match")
+        for case in combo.get("component_cases", []):
+            msg, sig = bytes.fromhex(case["message_hex"]), bytes.fromhex(case["signature_hex"])
+            cpk, ctx = bytes.fromhex(case["public_key_hex"]), bytes.fromhex(case["ctx_hex"])
+            if case["component"].startswith("ML-DSA"):
+                got = mldsa_ref.verify(case["component"], cpk, msg, sig, ctx)
+            else:
+                got = ref.verify(1, cpk, msg, sig) if case["component"] == "ed25519" else ref.p384_ref.verify(cpk, msg, sig)
+            if got != case["valid"]:
+                errors.append(f"{name}: {combo['alg']} {case['name']} verdict does not match")
+
+
+def check_rfc10073_copy(name: str, data) -> None:
+    """The copy of RFC 10073 Appendix E still verifies under the references."""
+    import base64
+
+    import mldsa_ref
+    import sigsuite_ref as ref
+
+    m, ctx = base64.b64decode(data["m"]), base64.b64decode(data["ctx"])
+    combos = {"id-MLDSA65-Ed25519-SHA512": 2, "id-MLDSA87-ECDSA-P384-SHA512": 3}
+    for test in data.get("tests", []):
+        pk = base64.b64decode(test["pk"])
+        s, s_ctx = base64.b64decode(test["s"]), base64.b64decode(test["sWithContext"])
+        if test["tcId"] in combos:
+            ok = ref.verify(combos[test["tcId"]], pk, m, s) and ref.verify(combos[test["tcId"]], pk, m, s_ctx, ctx)
+        else:
+            ok = mldsa_ref.verify(test["tcId"][3:], pk, m, s, b"") and mldsa_ref.verify(test["tcId"][3:], pk, m, s_ctx, ctx)
+        if not ok:
+            errors.append(f"{name}: {test['tcId']} does not verify")
+
+
+def check_sigset(name: str, data) -> None:
+    """Recompute every set verdict and every decoding verdict with sigsuite_ref."""
+    import sigsuite_ref as ref
+
+    if data.get("schema") != "sigset/v1":
+        errors.append(f"{name}: schema is not sigset/v1")
+    body = bytes.fromhex(data["body_hex"])
+    anchor = _sig_anchor_keys(data["anchor"])
+    for case in data.get("cases", []):
+        purposes = ("objects",) if case["verify_as"] == "objects" else ("objects", "succession_only")
+        got = ref.evaluate_set(anchor, _sig_row(case["row"]), body, ref.decode_set(bytes.fromhex(case["set_hex"])), purposes)
+        want = None if case["verdict"] == "valid" else (case["verdict"]["requirement"], case["verdict"]["reason"])
+        if got != want:
+            errors.append(f"{name}: {case['name']} verdict does not match ({got})")
+    for case in data.get("binary_cases", []):
+        try:
+            ref.decode_set(bytes.fromhex(case["set_hex"]))
+            got = "decodes"
+        except ValueError:
+            got = "malformed"
+        if got != case["verdict"]:
+            errors.append(f"{name}: {case['name']} decoding verdict does not match")
+    for case in data.get("json_entry_cases", []):
+        alg = case["entry"].get("alg")
+        kid = case["entry"].get("key_id_hex", "")
+        if not isinstance(alg, str) or not alg or len(kid) != 16:
+            got = "malformed"
+        else:
+            got = "ignored" if alg not in ref.BY_TEXT else "kept"
+        if got != case["verdict"]:
+            errors.append(f"{name}: {case['name']} entry verdict does not match")
+
+
+def check_succession(name: str, data) -> None:
+    """Replay every chain with sigsuite_ref and compare refusal and reached
+    anchor; recompute the verdicts on objects signed after a replay."""
+    import sigsuite_ref as ref
+
+    if data.get("schema") != "succession/v1":
+        errors.append(f"{name}: schema is not succession/v1")
+    statements = {k: bytes.fromhex(v) for k, v in data.get("signed_statements", {}).items()}
+
+    def state(a):
+        return dict(subject=bytes.fromhex(a["subject_hex"]), generation=a["generation"], keys=_sig_anchor_keys(a["keys"]))
+
+    for case in data.get("cases", []):
+        reached, refusal = ref.replay(state(case["start"]), _sig_row(case["row"]), [statements[c] for c in case["chain"]])
+        if refusal != case["refusal"] or (case["verdict"] == "valid") != (refusal is None):
+            errors.append(f"{name}: {case['name']} refusal does not match ({refusal})")
+        if reached != state(case["reached"]) or reached["generation"] != case["reached_generation"]:
+            errors.append(f"{name}: {case['name']} reached anchor does not match")
+    for obj in data.get("objects", []):
+        got = ref.evaluate_set(_sig_anchor_keys(obj["anchor"]["keys"]), _sig_row(obj["row"]), bytes.fromhex(obj["body_hex"]),
+                               ref.decode_set(bytes.fromhex(obj["set_hex"])))
+        want = None if obj["verdict"] == "valid" else (obj["requirement"], obj["reason"])
+        if got != want:
+            errors.append(f"{name}: {obj['name']} verdict does not match")
+
+
+def check_key_derivation_draft(name: str, data) -> None:
+    """The draft account derivation still recomputes, and still says draft."""
+    import gen_bip39_wordlists_v1 as bip39
+    import sigsuite_ref as ref
+
+    if data.get("status") != "draft" or data.get("schema") != "key_derivation/draft":
+        errors.append(f"{name}: a draft must say it is a draft")
+    for vector in data.get("vectors", []):
+        seed64 = bip39.seed(vector["mnemonic"])
+        wallet = seed64[:32]
+        ok = seed64.hex() == vector["bip39_seed_hex"] and wallet.hex() == vector["wallet_seed_hex"]
+        ok = ok and bip39.warren_pubkey(seed64).hex() == vector["address_key_public_hex"]
+        for field, alg, purpose in (("composite", 2, "objects"), ("account_anchor", 5, "succession_only")):
+            material = ref.derive(wallet, "identity", alg, purpose)
+            ok = ok and material.hex() == vector[field]["key_material_hex"]
+            ok = ok and ref.public_key(alg, material).hex() == vector[field]["public_key_hex"]
+        if not ok:
+            errors.append(f"{name}: {vector['name']} does not recompute")
+    for boundary in data.get("boundary", []):
+        alg = ref.BY_TEXT[boundary["alg"]]
+        if ref.public_key(alg, bytes.fromhex(boundary["input_hex"])).hex() != boundary["public_key_hex"]:
+            errors.append(f"{name}: {boundary['function']} does not recompute")
+
+
 def check_list_judge(name: str, data) -> None:
     """Recompute every verdict of list_judge_v1.json with the reference of
     list_judge_ref.py (warren-contract ListJudge and ListVersion)."""
@@ -1243,8 +1431,22 @@ def main() -> int:
             check_list_judge(file.name, data)
         if file.name == "kem_suite_v1.json":
             check_kem_suite(file.name, data)
+        if file.name == "sig_suite_v1.json":
+            check_sig_suite(file.name, data)
+        if file.name == "composite_sig_v1.json":
+            check_composite_sig(file.name, data)
+        if file.name == "rfc10073_composite_v1.json":
+            check_rfc10073_copy(file.name, data)
+        if file.name == "sigset_v1.json":
+            check_sigset(file.name, data)
+        if file.name == "succession_v1.json":
+            check_succession(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
+
+    draft = ROOT / "drafts" / "key_derivation_v1.draft.json"
+    if draft.exists():
+        check_key_derivation_draft("drafts/" + draft.name, json.loads(draft.read_text(encoding="utf-8")))
 
     if errors:
         for error in errors:
