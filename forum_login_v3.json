@@ -51,17 +51,17 @@
     },
     {
       "name": "notifications",
-      "method": "GET",
+      "method": "POST",
       "path": "/v1/forum/notifications",
       "url": "https://connect.example.test/v1/forum/notifications",
-      "body_utf8": "",
+      "body_utf8": "{}",
       "timestamp": 1800000005,
       "nonce_hex": "e9f1500b186bd7650dc259ed14a03ece",
-      "message_utf8": "warren/auth/request/v2\nwarren-connect\nGET\n/v1/forum/notifications\n1800000005\ne9f1500b186bd7650dc259ed14a03ece\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-      "tag_hex": "5f22f098b2b6ae2bfc9243bed260d124da9dce95d8f463beed3035a51e925db3",
+      "message_utf8": "warren/auth/request/v2\nwarren-connect\nPOST\n/v1/forum/notifications\n1800000005\ne9f1500b186bd7650dc259ed14a03ece\n44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "tag_hex": "b48a53361045b0deeb71ee6e7e5cfab7cc3484c3b52c4f96a7780ae6dfe37117",
       "headers": {
         "X-Warren-Session": "2550fed52d1f0bd4f27af9aedfd77e42",
-        "X-Warren-Tag": "5f22f098b2b6ae2bfc9243bed260d124da9dce95d8f463beed3035a51e925db3",
+        "X-Warren-Tag": "b48a53361045b0deeb71ee6e7e5cfab7cc3484c3b52c4f96a7780ae6dfe37117",
         "X-Warren-Timestamp": "1800000005",
         "X-Warren-Nonce": "e9f1500b186bd7650dc259ed14a03ece"
       }

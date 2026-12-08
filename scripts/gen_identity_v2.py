@@ -510,7 +510,7 @@ def build_forum_login_v3(a, ks_a):
     for name, method, path, body, nonce in [
         ("login_bound", "POST", "/v1/forum/login", b'{"login_version":2,"sid":"0123456789abcdef0123456789abcdef"}',
          synth("forum-req-1", 16)),
-        ("notifications", "GET", "/v1/forum/notifications", b"", synth("forum-req-2", 16)),
+        ("notifications", "POST", "/v1/forum/notifications", b"{}", synth("forum-req-2", 16)),
     ]:
         message = idv2.request_message("warren-connect", method, path, NOW + 5, nonce.hex(), body)
         t = idv2.tag(skey, message)
