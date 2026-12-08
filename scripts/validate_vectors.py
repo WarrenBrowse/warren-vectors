@@ -17,6 +17,24 @@ HEX_RE = re.compile(r"^(?:[0-9a-f]{2})*$")
 
 errors: list[str] = []
 
+# The files of plan Lot 5b, recomputed by envelope_ref.
+SIGNED_DOCUMENTS_V3 = {
+    "signed_envelope_v1.json",
+    "relays_v3.json",
+    "crl_v3.json",
+    "route_kem_signature_v2.json",
+    "multihop_directory_v3.json",
+}
+
+
+def check_signed_documents_v3(name: str, data) -> None:
+    """Recompute the envelope messages, the /v3 chain payloads and every
+    verdict of a Lot 5b file with envelope_ref."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import envelope_ref
+
+    errors.extend(envelope_ref.validate(name, data))
+
 
 def check_hex_fields(name: str, node, path: str) -> None:
     if isinstance(node, dict):
@@ -1658,6 +1676,8 @@ def main() -> int:
             check_device_revocation_v2(file.name, data)
         if file.name == "forum_login_v3.json":
             check_forum_login_v3(file.name, data)
+        if file.name in SIGNED_DOCUMENTS_V3:
+            check_signed_documents_v3(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
 
