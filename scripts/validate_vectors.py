@@ -1425,6 +1425,134 @@ def check_key_derivation(name: str, data) -> None:
             errors.append(f"{name}: {boundary['function']} does not recompute")
 
 
+def _idv2_keyset(ks) -> dict:
+    import identity_v2_ref as idv2
+
+    form, account_id = idv2.ss58_decode(ks["subject"])
+    return dict(kind=ks["kind"], form=form, id=account_id, generation=ks["generation"], keys=_sig_anchor_keys(ks["keys"]))
+
+
+def _idv2_same(got, want) -> bool:
+    return got is not None and want is not None and got == _idv2_keyset(want)
+
+
+def check_account_keys(name: str, data) -> None:
+    """Recompute every address, registration, succession and move verdict
+    with identity_v2_ref."""
+    import identity_v2_ref as idv2
+
+    if data.get("schema") != "account_keys/v1":
+        errors.append(f"{name}: schema is not account_keys/v1")
+    if data.get("ss58_prefixes") != {"legacy": idv2.LEGACY_PREFIX, "keyset": idv2.KEYSET_PREFIX}:
+        errors.append(f"{name}: ss58_prefixes do not match the reference")
+    for addr in data.get("addresses", []):
+        form, payload = idv2.ss58_decode(addr["address"])
+        ok = form == addr["form"] and payload.hex() == addr["id_hex"]
+        ok = ok and idv2.address_text(form, payload) == addr["address"]
+        if "key_set" in addr:
+            keys = [(a, 0 if p == "objects" else 1, pk) for a, p, pk in _sig_anchor_keys(addr["key_set"])]
+            ok = ok and idv2.keyset_account_id(keys).hex() == addr["id_hex"]
+        if not ok:
+            errors.append(f"{name}: address {addr['name']} does not recompute")
+    for case in data.get("registrations", []):
+        form, account_id = idv2.ss58_decode(case["subject"])
+        got, refusal = idv2.verify_registration(case["kind"], form, account_id, bytes.fromhex(case["signed_hex"]))
+        if refusal != case["refusal"] or (case["verdict"] == "valid") != (refusal is None):
+            errors.append(f"{name}: registration {case['name']} refusal does not match ({refusal})")
+        elif refusal is None and not _idv2_same(got, case["key_set"]):
+            errors.append(f"{name}: registration {case['name']} key set does not match")
+        if json.loads(case["request_json"]) != {"kind": case["kind"], "subject": case["subject"], "statement_hex": case["signed_hex"]}:
+            errors.append(f"{name}: registration {case['name']} request_json does not match")
+    for case in data.get("successions", []):
+        got, refusal = idv2.apply_succession(_idv2_keyset(case["from"]), bytes.fromhex(case["signed_hex"]))
+        if refusal != case["refusal"] or (case["verdict"] == "valid") != (refusal is None):
+            errors.append(f"{name}: succession {case['name']} refusal does not match ({refusal})")
+        elif refusal is None and not _idv2_same(got, case["reached"]):
+            errors.append(f"{name}: succession {case['name']} reached set does not match")
+    for case in data.get("moves", []):
+        refusal = idv2.verify_move(_idv2_keyset(case["old"]), _idv2_keyset(case["new"]), bytes.fromhex(case["signed_hex"]))
+        if refusal != case["refusal"] or (case["verdict"] == "valid") != (refusal is None):
+            errors.append(f"{name}: move {case['name']} refusal does not match ({refusal})")
+
+
+def check_auth_v2(name: str, data) -> None:
+    """Recompute every login verdict, the session key and every tag."""
+    import identity_v2_ref as idv2
+
+    if data.get("schema") != "auth/v2":
+        errors.append(f"{name}: schema is not auth/v2")
+    for case in data.get("logins", []):
+        got = idv2.verify_login(json.loads(case["request_json"]), case["verified_at"], _idv2_keyset(case["key_set"]))
+        if got != case["refusal"] or (case["verdict"] == "valid") != (got is None):
+            errors.append(f"{name}: login {case['name']} verdict does not match ({got})")
+    s = data.get("session", {})
+    secret, sid = bytes.fromhex(s["server_secret_hex"]), bytes.fromhex(s["session_id_hex"])
+    key = idv2.session_key(secret, s["audience"], sid)
+    if key.hex() != s["session_key_hex"]:
+        errors.append(f"{name}: session key does not recompute")
+    if json.loads(s["grant_json"]) != {"session_id_hex": s["session_id_hex"], "session_key_hex": s["session_key_hex"],
+                                      "audience": s["audience"], "expires_at_unix_secs": s["expires_at_unix_secs"]}:
+        errors.append(f"{name}: grant_json does not match the session")
+    for r in s.get("requests", []):
+        message = idv2.request_message(s["audience"], r["method"], r["path"], r["timestamp"], r["nonce_hex"],
+                                       r["body_utf8"].encode())
+        if message != r["message_utf8"] or idv2.tag(key, message).hex() != r["tag_hex"]:
+            errors.append(f"{name}: request {r['name']} does not recompute")
+    for r in s.get("refusals", []):
+        got = idv2.verify_tag(secret, r["verified_at"], sid, r["method"], r["path"], r["timestamp"], r["nonce_hex"],
+                              r["body_utf8"].encode(), r["tag_hex"])
+        if got != r["refusal"]:
+            errors.append(f"{name}: tag refusal {r['name']} does not match ({got})")
+
+
+def check_device_revocation_v2(name: str, data) -> None:
+    """Recompute the message and every verdict of the /v2 revocation."""
+    import identity_v2_ref as idv2
+
+    if data.get("schema") != "device_revocation/v2":
+        errors.append(f"{name}: schema is not device_revocation/v2")
+    import base64
+
+    def dev(text):
+        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+    account = _idv2_keyset(data["account"])
+    if idv2.revocation_message_v2(account["id"], dev(data["device_id"]), data["revoked_at_unix_secs"]).hex() != data["message_hex"]:
+        errors.append(f"{name}: message does not recompute")
+    for case in data.get("cases", []):
+        got = idv2.verify_revocation_v2(_idv2_keyset(case["key_set"]), dev(case["device_id"]), json.loads(case["statement_json"]))
+        if got != case["refusal"] or (case["verdict"] == "valid") != (got is None):
+            errors.append(f"{name}: {case['name']} verdict does not match ({got})")
+
+
+def check_forum_login_v3(name: str, data) -> None:
+    """The login verifies at the forum audience only, and every tag
+    recomputes under the forum's session."""
+    import identity_v2_ref as idv2
+
+    if data.get("schema") != "forum_login/v3":
+        errors.append(f"{name}: schema is not forum_login/v3")
+    login = data["login"]
+    request = json.loads(login["request_json"])
+    keyset = _idv2_keyset(login["key_set"])
+    if idv2.verify_login(request, "warren-connect", keyset) is not None or \
+            idv2.verify_login(request, "warren-api", keyset) != "wrong_audience":
+        errors.append(f"{name}: the login does not verify at the forum audience alone")
+    s = data["session"]
+    secret, sid = bytes.fromhex(s["server_secret_hex"]), bytes.fromhex(s["session_id_hex"])
+    if idv2.session_key(secret, "warren-connect", sid).hex() != s["session_key_hex"]:
+        errors.append(f"{name}: session key does not recompute")
+    for r in data.get("requests", []):
+        if idv2.verify_tag(secret, "warren-connect", sid, r["method"], r["path"], r["timestamp"], r["nonce_hex"],
+                           r["body_utf8"].encode(), r["tag_hex"]) is not None:
+            errors.append(f"{name}: request {r['name']} tag does not verify")
+    cross = data["session_from_another_audience"]
+    of = next(r for r in data["requests"] if r["name"] == cross["of_request"])
+    if idv2.verify_tag(secret, "warren-connect", sid, of["method"], of["path"], of["timestamp"], of["nonce_hex"],
+                       of["body_utf8"].encode(), cross["tag_hex"]) != cross["refusal"]:
+        errors.append(f"{name}: a tag of another audience is not refused")
+
+
 def check_list_judge(name: str, data) -> None:
     """Recompute every verdict of list_judge_v1.json with the reference of
     list_judge_ref.py (warren-contract ListJudge and ListVersion)."""
@@ -1522,6 +1650,14 @@ def main() -> int:
             check_release_manifest_v2(file.name, data)
         if file.name == "update_metadata_hybrid.json":
             check_update_metadata_hybrid(file.name, data)
+        if file.name == "account_keys_v1.json":
+            check_account_keys(file.name, data)
+        if file.name == "auth_v2.json":
+            check_auth_v2(file.name, data)
+        if file.name == "device_revocation_v2.json":
+            check_device_revocation_v2(file.name, data)
+        if file.name == "forum_login_v3.json":
+            check_forum_login_v3(file.name, data)
         if f"`{file.name}`" not in readme:
             errors.append(f"README.md: contents table does not list {file.name}")
 
