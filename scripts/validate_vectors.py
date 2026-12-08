@@ -969,6 +969,28 @@ def _device_revocation_verdict(wallet_pk: bytes, device_id: bytes, refusal) -> s
     return "ok" if ed25519_ref.verify(wallet_pk, msg, signature) else "bad_signature"
 
 
+def check_bip39_wordlists(name: str, data) -> None:
+    """Recomputes every accepted phrase's seed and Warren key from its text
+    (NFKD, whitespace-split, PBKDF2-HMAC-SHA512 under salt "mnemonic"), and
+    checks the list order starts with English. Which list accepts a phrase
+    needs the ten wordlists, which this repo does not carry: the generator
+    checks that against bitcoin/bips at a pinned commit."""
+    import gen_bip39_wordlists_v1 as gen
+
+    if data.get("list_order", [None])[0] != "english" or len(data.get("list_order", [])) != 10:
+        errors.append(f"{name}: list_order must name the ten lists, English first")
+    for vector in data.get("accept", []):
+        bip39_seed = gen.seed(vector["mnemonic"])
+        if vector["bip39_seed_hex"] != bip39_seed.hex() or vector["seed_hex"] != bip39_seed[:32].hex():
+            errors.append(f"{name}: {vector['name']} seed does not match its text")
+        if vector["pubkey_hex"] != gen.warren_pubkey(bip39_seed).hex():
+            errors.append(f"{name}: {vector['name']} pubkey does not match its seed")
+        if vector["words"] != len(vector["mnemonic"].split()):
+            errors.append(f"{name}: {vector['name']} word count is wrong")
+    if not data.get("refuse"):
+        errors.append(f"{name}: no refused phrase")
+
+
 def check_device_revocation(name: str, data) -> None:
     """Recomputes the signed device revocation vector with the standard-library
     Ed25519 of ed25519_ref.py, independently of the generator's signer and of
@@ -1211,6 +1233,8 @@ def main() -> int:
             check_route_kem_signature(file.name, data)
         if file.name == "device_revocation_v1.json":
             check_device_revocation(file.name, data)
+        if file.name == "bip39_wordlists_v1.json":
+            check_bip39_wordlists(file.name, data)
         if file.name == "control.json":
             check_control_discriminants(file.name, data)
         if file.name == "session_binding_v1.json":
