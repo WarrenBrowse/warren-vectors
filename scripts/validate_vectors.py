@@ -601,6 +601,74 @@ def check_pf_attribution(name: str, data) -> None:
                 errors.append(f"{name}: {key}.{case.get('name')} expects {case.get('expect')!r}, not one of {sorted(allowed)}")
 
 
+def check_pf_attribution_v3(name: str, data) -> None:
+    """The attribution tag v3: every tag, its aad, preimage, ciphertext and
+    signature recomputed with pf_attribution_ref (standard-library XChaCha20
+    and Ed25519), every invalid tag judged and every opening redone, so the
+    file holds without any Warren implementation."""
+    import pf_attribution_ref as pf
+
+    if data.get("version") != 3 or data.get("tag_version") != pf.TAG_VERSION_V3:
+        errors.append(f"{name}: version and tag_version must be 3")
+        return
+    if data.get("domain_utf8") != pf.DOMAIN_V3.decode():
+        errors.append(f"{name}: domain_utf8 must be {pf.DOMAIN_V3.decode()!r}")
+    if data.get("accepted_tag_versions") != [pf.TAG_VERSION_V1, pf.TAG_VERSION_V3]:
+        errors.append(f"{name}: accepted_tag_versions must be [1, 3]")
+    if data.get("kinds") != {"legacy": pf.KIND_LEGACY, "keyset": pf.KIND_KEYSET}:
+        errors.append(f"{name}: kinds must be legacy 1 and keyset 2")
+    if data.get("tag_len") != pf.TAG_LEN:
+        errors.append(f"{name}: tag_len must be {pf.TAG_LEN}")
+    try:
+        keys = data["keys"]
+        k_enc = bytes.fromhex(keys["k_enc_hex"])
+        k_sign_seed = bytes.fromhex(keys["k_sign_seed_hex"])
+        verifying_key = bytes.fromhex(keys["verifying_key_hex"])
+        tags = data["tags"]
+        envelope = data["envelope"]
+        invalid = data["invalid_tags"]
+        openings = data["openings"]
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        errors.append(f"{name}: field missing or malformed ({exc!r})")
+        return
+    import ed25519_ref
+
+    if ed25519_ref.public_key(k_sign_seed) != verifying_key:
+        errors.append(f"{name}: verifying_key_hex is not the key k_sign_seed_hex derives")
+    if sorted(t.get("kind") for t in tags) != sorted(pf.KINDS):
+        errors.append(f"{name}: tags must hold one tag of each kind")
+    for tag in tags:
+        try:
+            sealed = pf.seal(
+                k_enc, k_sign_seed, tag["version"], tag["epoch"], bytes.fromhex(tag["nonce_hex"]),
+                tag["kind"], bytes.fromhex(tag["account_id_hex"]),
+            )
+        except (KeyError, TypeError, ValueError, AssertionError) as exc:
+            errors.append(f"{name}: tags.{tag.get('name')} malformed ({exc!r})")
+            continue
+        for field in ("aad", "ciphertext", "signing_preimage", "signature", "tag"):
+            if tag.get(f"{field}_hex") != sealed[field].hex():
+                errors.append(f"{name}: tags.{tag.get('name')}.{field}_hex is not the recomputed one")
+        if pf.verify(sealed["tag"], verifying_key) is not None:
+            errors.append(f"{name}: tags.{tag.get('name')} does not verify")
+    tag_bytes = bytes.fromhex(str(envelope.get("tag_hex", "")))
+    token = bytes.fromhex(str(envelope.get("token_hex", "")))
+    if bytes.fromhex(str(envelope.get("envelope_hex", ""))) != bytes([1]) + token + tag_bytes:
+        errors.append(f"{name}: envelope_hex is not version 1 || token || tag")
+    if len(bytes.fromhex(str(envelope.get("envelope_hex", "")))) != data.get("envelope_len"):
+        errors.append(f"{name}: envelope_len does not match envelope_hex")
+    for case in invalid:
+        verdict = pf.verify(bytes.fromhex(case["tag_hex"]), bytes.fromhex(case["verifying_key_hex"]))
+        if verdict != case.get("expect") or verdict not in PF_ATTRIBUTION_TAG_ERRORS:
+            errors.append(f"{name}: invalid_tags.{case.get('name')} is {verdict}, the file says {case.get('expect')}")
+    for case in openings:
+        got = pf.open_tag(bytes.fromhex(case["tag_hex"]), bytes.fromhex(case["k_enc_hex"]))
+        expect = case.get("expect")
+        want = None if expect is None else (expect["kind"], bytes.fromhex(expect["account_id_hex"]))
+        if got != want:
+            errors.append(f"{name}: openings.{case.get('name')} opens {got}, the file says {want}")
+
+
 TOKEN_BLINDING_SALT = b"warren/token-blinding/v1"
 TOKEN_BLINDING_PURPOSES = {"browser-proxy/v1", "session/v1"}
 TOKEN_BLINDING_PORT_ENTITLEMENT_PURPOSE = "port-entitlement/v1"
@@ -1826,6 +1894,8 @@ def main() -> int:
             check_announcements(file.name, data)
         if file.name == "pf_attribution.json":
             check_pf_attribution(file.name, data)
+        if file.name == "pf_attribution_v3.json":
+            check_pf_attribution_v3(file.name, data)
         if file.name == "token_blinding_v1.json":
             check_token_blinding(file.name, data)
         if file.name == "token_blinding_port_entitlement_v1.json":
