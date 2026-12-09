@@ -313,3 +313,25 @@ def verify_revocation_v2(keyset: dict, device_id: bytes, statement):
         return "malformed"
     message = revocation_message_v2(keyset["id"], device_id, statement["revoked_at_unix_secs"])
     return None if verify_object(keyset, message, entries) is None else "bad_signature"
+
+
+def verify_revocation_v2_history(keyset: dict, device_id: bytes, statement):
+    """verify_revocation_v2 against the key set that signed: the verifier's
+    set walked through the statement's key_history (signed successions,
+    hex, in order), skipping the generations it already holds. None when
+    valid, malformed for an entry that does not decode, bad_signature for a
+    chain the account did not sign or a statement its set does not cover."""
+    current = keyset
+    for text in statement.get("key_history", []):
+        try:
+            signed = bytes.fromhex(text)
+            body, _ = ref.decode_signed(signed)
+            _, generation, _ = ref.decode_statement(body)
+        except (ValueError, IndexError):
+            return "malformed"
+        if generation <= current["generation"]:
+            continue
+        current, refusal = apply_succession(current, signed)
+        if refusal is not None:
+            return "bad_signature"
+    return verify_revocation_v2(current, device_id, statement)

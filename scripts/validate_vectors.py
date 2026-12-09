@@ -1604,6 +1604,36 @@ def check_device_revocation_v2(name: str, data) -> None:
             errors.append(f"{name}: {case['name']} verdict does not match ({got})")
 
 
+def check_device_revocation_v2_history(name: str, data) -> None:
+    """The succession applies to the account, the statement carries it as
+    its key history, and every verdict recomputes from the set each case
+    holds."""
+    import base64
+
+    import identity_v2_ref as idv2
+
+    if data.get("schema") != "device_revocation_v2_history/1":
+        errors.append(f"{name}: schema is not device_revocation_v2_history/1")
+
+    def dev(text):
+        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+    account = _idv2_keyset(data["account"])
+    _, refusal = idv2.apply_succession(account, bytes.fromhex(data["succession_hex"]))
+    if refusal is not None:
+        errors.append(f"{name}: the succession does not apply ({refusal})")
+    statement = json.loads(data["statement_json"])
+    if statement.get("key_history") != [data["succession_hex"]]:
+        errors.append(f"{name}: the statement does not carry the succession as its key history")
+    if json.loads(data["refusal_json"]).get("revocation_v2") != statement:
+        errors.append(f"{name}: the refusal does not carry the statement")
+    for case in data.get("cases", []):
+        got = idv2.verify_revocation_v2_history(_idv2_keyset(case["key_set"]), dev(case["device_id"]),
+                                                json.loads(case["statement_json"]))
+        if got != case["refusal"] or (case["verdict"] == "valid") != (got is None):
+            errors.append(f"{name}: {case['name']} verdict does not match ({got})")
+
+
 def check_forum_login_v3(name: str, data) -> None:
     """The login verifies at the forum audience only, and every tag
     recomputes under the forum's session."""
@@ -1842,6 +1872,8 @@ def main() -> int:
             check_auth_v2(file.name, data)
         if file.name == "device_revocation_v2.json":
             check_device_revocation_v2(file.name, data)
+        if file.name == "device_revocation_v2_history.json":
+            check_device_revocation_v2_history(file.name, data)
         if file.name == "forum_login_v3.json":
             check_forum_login_v3(file.name, data)
         if file.name in SIGNED_DOCUMENTS_V3:
