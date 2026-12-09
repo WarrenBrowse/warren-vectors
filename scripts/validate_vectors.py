@@ -1180,6 +1180,67 @@ def check_kem_suite(name: str, data) -> None:
             errors.append(f"{name}: {vector.get('name')} is not SetupRefused with its reason_code")
 
 
+TOKEN_INPUT_LEN = 2 + 32 + 32 + 32
+
+
+def check_token_suite(name: str, data) -> None:
+    """Pin the TokenSuite registry: ids 1 upward with no gap, lengths set
+    exactly when implemented and consistent with each other, each id written
+    big-endian as the token type, and every token of the blinding vectors
+    starting with an implemented id and as long as that suite's token."""
+    if data.get("schema") != "token_suite/v1":
+        errors.append(f"{name}: schema is not token_suite/v1")
+    registry = data.get("registry", [])
+    ids = [entry.get("id") for entry in registry]
+    if ids != list(range(1, len(ids) + 1)):
+        errors.append(f"{name}: registry ids must run from 1 with no gap, got {ids}")
+    families = {f.get("text_id"): f.get("class") for f in data.get("families", [])}
+    if any(c not in ("classical", "post_quantum") for c in families.values()):
+        errors.append(f"{name}: a family class is neither classical nor post_quantum")
+    text_id_grammar = re.compile(r"^[a-z0-9]+(_[a-z0-9]+)*$")
+    implemented = {}
+    for entry in registry:
+        where = f"{name}: id {entry.get('id')}"
+        status = entry.get("status")
+        if status not in ("implemented", "reserved"):
+            errors.append(f"{where} status is neither implemented nor reserved")
+            continue
+        is_implemented = status == "implemented"
+        for field in ("modulus_bits", "authenticator_len", "token_len"):
+            value = entry.get(field)
+            if is_implemented != (isinstance(value, int) and value > 0):
+                errors.append(f"{where} {field} must be set exactly when implemented")
+        text_id = entry.get("text_id")
+        if is_implemented != isinstance(text_id, str):
+            errors.append(f"{where} text_id must be set exactly when implemented")
+        elif isinstance(text_id, str) and not text_id_grammar.match(text_id):
+            errors.append(f"{where} text_id is not lowercase with underscores")
+        if isinstance(entry.get("id"), int) and entry.get("token_type_be_hex") != entry["id"].to_bytes(2, "big").hex():
+            errors.append(f"{where} token_type_be_hex is not the id as a big-endian u16")
+        if not is_implemented:
+            continue
+        suite_families = entry.get("families")
+        if not isinstance(suite_families, list) or not suite_families or any(f not in families for f in suite_families):
+            errors.append(f"{where} families must name families of the file")
+        if entry.get("modulus_bits") != 8 * entry.get("authenticator_len", 0):
+            errors.append(f"{where} modulus_bits is not eight times authenticator_len")
+        if entry.get("token_len") != TOKEN_INPUT_LEN + entry.get("authenticator_len", 0):
+            errors.append(f"{where} token_len is not token_input ({TOKEN_INPUT_LEN}) plus the authenticator")
+        implemented[entry["id"]] = entry
+    if set(data.get("unknown_ids", [])) & set(ids):
+        errors.append(f"{name}: an unknown id is in the registry")
+    for other in ("token_blinding_v1.json", "token_blinding_port_entitlement_v1.json"):
+        path = ROOT / other
+        if not path.exists():
+            continue
+        for batch in json.loads(path.read_text()).get("batches", []):
+            for slot in batch.get("slots", []):
+                token = bytes.fromhex(slot.get("token_hex", ""))
+                suite = implemented.get(int.from_bytes(token[:2], "big"))
+                if suite is None or len(token) != suite["token_len"]:
+                    errors.append(f"{name}: a token of {other} is not a token of an implemented suite")
+
+
 def _sig_row(row) -> dict:
     import sigsuite_ref as ref
 
@@ -1654,6 +1715,8 @@ def main() -> int:
             check_kem_suite(file.name, data)
         if file.name == "sig_suite_v1.json":
             check_sig_suite(file.name, data)
+        if file.name == "token_suite_v1.json":
+            check_token_suite(file.name, data)
         if file.name == "composite_sig_v1.json":
             check_composite_sig(file.name, data)
         if file.name == "rfc10073_composite_v1.json":

@@ -1,0 +1,35 @@
+{
+  "_comment": "The TokenSuite registry v1 (warrenguard-suite): the anonymous-token suites, each known by a u16 id that IS the Privacy Pass token type on the wire (RFC 9577 TokenChallenge, RFC 9578 Token, the token_type field of GET /v1/tokens/keys), its stable text id (lowercase with underscores), the primitive families it rests on with their class, its modulus size in bits and the length of its authenticator in bytes (read from here, never written as a constant), the length of a whole token (token_type 2 || nonce 32 || challenge_digest 32 || token_key_id 32 || authenticator), and whether it is implemented or only reserved. An id is never renamed or reused. A reserved id names no implemented suite: a reader refuses it like an unknown id. 0x0001 is reserved because the IANA Privacy Pass Token Type registry (RFC 9578 section 8.2) gives it to VOPRF(P-384, SHA-384), a privately verifiable construction Warren does not implement. An RSA modulus of another size, or a post-quantum blind signature, is a new id served beside the old one. The tokens of token_blinding_v1.json and token_blinding_port_entitlement_v1.json start with the token_type_be_hex of id 2.",
+  "schema": "token_suite/v1",
+  "families": [
+    {
+      "text_id": "integer_factorization",
+      "class": "classical"
+    }
+  ],
+  "registry": [
+    {
+      "_comment": "IANA Privacy Pass token type 0x0001, VOPRF(P-384, SHA-384): reserved, not implemented, refused like an unknown id",
+      "id": 1,
+      "text_id": null,
+      "status": "reserved",
+      "families": null,
+      "modulus_bits": null,
+      "authenticator_len": null,
+      "token_len": null,
+      "token_type_be_hex": "0001"
+    },
+    {
+      "_comment": "IANA Privacy Pass token type 0x0002: RSABSSA-SHA384-PSS-Deterministic of RFC 9474 with a 2048-bit modulus, publicly verifiable",
+      "id": 2,
+      "text_id": "rsabssa_sha384_pss_deterministic_2048",
+      "status": "implemented",
+      "families": ["integer_factorization"],
+      "modulus_bits": 2048,
+      "authenticator_len": 256,
+      "token_len": 354,
+      "token_type_be_hex": "0002"
+    }
+  ],
+  "unknown_ids": [0, 3, 65535]
+}
