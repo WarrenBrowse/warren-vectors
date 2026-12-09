@@ -1196,6 +1196,49 @@ def check_session_binding(name: str, data) -> None:
         errors.append(f"{name}: retention_secs must be twice skew_secs")
 
 
+def check_custom_exit_string(name: str, data) -> None:
+    """Rewrite every valid exit string from its fields and replay every
+    string through exit_string_ref, an independent reader: a valid one must
+    read, a refused one must give its reason code. The registry lengths come
+    from kem_suite_v1.json and sig_suite_v1.json."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import exit_string_ref
+
+    if data.get("schema") != "custom_exit_string/v1":
+        errors.append(f"{name}: schema is not custom_exit_string/v1")
+        return
+    kem = json.loads((ROOT / "kem_suite_v1.json").read_text(encoding="utf-8"))
+    sig = json.loads((ROOT / "sig_suite_v1.json").read_text(encoding="utf-8"))
+    kem_lengths = {
+        e["id"]: e["public_key_len"] for e in kem["registry"] if e.get("status") == "implemented"
+    }
+    sig_lengths = {e["id"]: e["public_key_len"] for e in sig["registry"]}
+    prefix, checksum_len = data["prefix"], data["checksum_len"]
+    for case in data.get("valid", []):
+        written = exit_string_ref.write(
+            prefix,
+            bytes.fromhex(case["exit_id_hex"]),
+            [(k["sig_alg"], bytes.fromhex(k["public_key_hex"])) for k in case["identity_keys"]],
+            [(k["kem_suite"], bytes.fromhex(k["public_key_hex"])) for k in case["seal_keys"]],
+            checksum_len,
+        )
+        if written != case["exit_string"]:
+            errors.append(f"{name}: {case['name']}: exit_string is not the layout of its fields")
+        verdict = exit_string_ref.read(
+            case["exit_string"], prefix, checksum_len, kem_lengths, sig_lengths
+        )
+        if verdict is not None:
+            errors.append(f"{name}: {case['name']}: the reference refuses it ({verdict})")
+    for case in data.get("invalid", []):
+        verdict = exit_string_ref.read(
+            case["exit_string"], prefix, checksum_len, kem_lengths, sig_lengths
+        )
+        if verdict != case["reason"]:
+            errors.append(
+                f"{name}: {case['name']}: the reference gives {verdict}, the file {case['reason']}"
+            )
+
+
 def check_kem_suite(name: str, data) -> None:
     """Pin the KemSuite registry: ids 1 upward with no gap, every implemented
     suite below every reserved one (ids order by strength), one frame version
@@ -1918,6 +1961,8 @@ def main() -> int:
             check_list_judge(file.name, data)
         if file.name == "kem_suite_v1.json":
             check_kem_suite(file.name, data)
+        if file.name == "custom_exit_string_v1.json":
+            check_custom_exit_string(file.name, data)
         if file.name == "sig_suite_v1.json":
             check_sig_suite(file.name, data)
         if file.name == "token_suite_v1.json":
