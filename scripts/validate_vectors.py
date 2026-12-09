@@ -1291,6 +1291,78 @@ def check_kem_suite(name: str, data) -> None:
             errors.append(f"{name}: {vector.get('name')} is not SetupRefused with its reason_code")
 
 
+def check_client_floor(name: str, data) -> None:
+    """Recompute every client case of the signed client floor from the KemSuite
+    registry of kem_suite_v1.json and the ordered key-exchange names: a member
+    raises its floor only upward, keeps it at or below, is refused alone when
+    unreadable, and an absent member changes nothing. Recompute the text the
+    server serves from its two variables, and the values that refuse its start."""
+    if data.get("schema") != "client_floor/v1":
+        errors.append(f"{name}: schema is not client_floor/v1")
+    registry = json.loads((ROOT / "kem_suite_v1.json").read_text(encoding="utf-8"))["registry"]
+    implemented = [e["id"] for e in registry if e.get("status") == "implemented"]
+    names = data.get("kx_floor_names", [])
+    if not names or len(set(names)) != len(names):
+        errors.append(f"{name}: kx_floor_names must be a non-empty list of distinct names")
+
+    def apply(held: int, value, readable, rank):
+        if value is None:
+            return held, "absent"
+        if not readable(value):
+            return held, "refused"
+        if rank(value) > rank(held):
+            return value, "raised"
+        return held, "kept"
+
+    seal_readable = lambda v: isinstance(v, int) and v in implemented  # noqa: E731
+    kx_readable = lambda v: isinstance(v, str) and v in names  # noqa: E731
+    for case in data.get("cases", []):
+        held = dict(case.get("start", {}))
+        if not seal_readable(held.get("min_seal_suite")) or not kx_readable(held.get("min_tls_kx")):
+            errors.append(f"{name}: {case.get('name')} starts at a floor a client cannot hold")
+            continue
+        for index, document in enumerate(case.get("documents", [])):
+            at = f"{name}: {case.get('name')} document {index}"
+            text = document.get("client_floor_json")
+            member = {} if text is None else json.loads(text)
+            if text is not None and text != json.dumps(member, separators=(",", ":")):
+                errors.append(f"{at}: client_floor_json is not compact JSON")
+            seal, seal_word = apply(held["min_seal_suite"], member.get("min_seal_suite"),
+                                    seal_readable, lambda v: v)
+            kx, kx_word = apply(held["min_tls_kx"], member.get("min_tls_kx"),
+                                kx_readable, names.index)
+            held = {"min_seal_suite": seal, "min_tls_kx": kx}
+            if document.get("outcome") != {"min_seal_suite": seal_word, "min_tls_kx": kx_word}:
+                errors.append(f"{at}: outcome is not the recomputed one")
+            if document.get("floors") != held:
+                errors.append(f"{at}: floors are not the recomputed ones")
+
+    for case in data.get("server", []):
+        at = f"{name}: server {case.get('name')}"
+        env = case.get("env", {})
+        seal_raw = env.get("WARREN_CLIENT_MIN_SEAL_SUITE", "")
+        kx_raw = env.get("WARREN_CLIENT_MIN_TLS_KX", "")
+        member, refused = {}, False
+        if seal_raw:
+            if (seal_raw.isdigit() and str(int(seal_raw)) == seal_raw
+                    and int(seal_raw) in implemented):
+                member["min_seal_suite"] = int(seal_raw)
+            else:
+                refused = True
+        if kx_raw:
+            if kx_raw in names:
+                member["min_tls_kx"] = kx_raw
+            else:
+                refused = True
+        if refused:
+            if case.get("start_refused") is not True or "client_floor_json" in case:
+                errors.append(f"{at}: the start must be refused, with no served member")
+            continue
+        served = json.dumps(member, separators=(",", ":")) if member else None
+        if case.get("start_refused") or case.get("client_floor_json", "missing") != served:
+            errors.append(f"{at}: client_floor_json is not the recomputed member")
+
+
 TOKEN_INPUT_LEN = 2 + 32 + 32 + 32
 
 
@@ -1967,6 +2039,8 @@ def main() -> int:
             check_sig_suite(file.name, data)
         if file.name == "token_suite_v1.json":
             check_token_suite(file.name, data)
+        if file.name == "client_floor_v1.json":
+            check_client_floor(file.name, data)
         if file.name == "composite_sig_v1.json":
             check_composite_sig(file.name, data)
         if file.name == "rfc10073_composite_v1.json":

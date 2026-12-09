@@ -1,0 +1,146 @@
+{
+  "schema": "client_floor/v1",
+  "_comment": "The signed client floor v1: the optional member `client_floor` of the body of the /v3 multi-hop directory (GET /v3/multihop/directory, envelope schema 'warren/multihop-directory/v3'), which the server anchor's signature set covers with every other byte of the body. It carries up to two members, both optional: `min_seal_suite`, a KemSuite registry id (kem_suite_v1.json), and `min_tls_kx`, the name of a TLS key-exchange floor from `kx_floor_names` (weakest first, matched exactly). A client holds both floors from its compiled values and only raises them: a member above the floor raises it for the life of the process, a member at or below it is kept, a member naming a value the client cannot read is refused alone and leaves that floor and the other member as they were, and an absent member or an absent object changes nothing. The member types are frozen by this version (`min_seal_suite` an unsigned 16-bit integer, `min_tls_kx` a string): a body whose member has another type does not parse, so a type change is a new schema, never a new value; a key of `client_floor` a client does not know is ignored. `client_floor_json` is the exact text of the member as served (null: the body carries no member); `outcome` is per member one of absent, raised, kept, refused; `floors` is what the client holds after the document. `server` pins what warren-api serves from its two variables WARREN_CLIENT_MIN_SEAL_SUITE (a KemSuite id in its one decimal form, no sign, blank or leading zero) and WARREN_CLIENT_MIN_TLS_KX (a name of `kx_floor_names`): an unset or empty variable serves no member, both unset serve no `client_floor` at all, so the body is byte-identical to one served before the member existed, and a value the server cannot read refuses its start (`start_refused`).",
+  "member": "client_floor",
+  "kx_floor_names": ["classical", "hybrid"],
+  "cases": [
+    {
+      "name": "a_raise_is_applied_and_a_later_drop_is_ignored",
+      "start": {"min_seal_suite": 1, "min_tls_kx": "classical"},
+      "documents": [
+        {
+          "client_floor_json": "{\"min_seal_suite\":2,\"min_tls_kx\":\"hybrid\"}",
+          "outcome": {"min_seal_suite": "raised", "min_tls_kx": "raised"},
+          "floors": {"min_seal_suite": 2, "min_tls_kx": "hybrid"}
+        },
+        {
+          "client_floor_json": "{\"min_seal_suite\":1,\"min_tls_kx\":\"classical\"}",
+          "outcome": {"min_seal_suite": "kept", "min_tls_kx": "kept"},
+          "floors": {"min_seal_suite": 2, "min_tls_kx": "hybrid"}
+        }
+      ]
+    },
+    {
+      "name": "a_directory_without_the_member_keeps_the_compiled_floors",
+      "start": {"min_seal_suite": 1, "min_tls_kx": "classical"},
+      "documents": [
+        {
+          "client_floor_json": null,
+          "outcome": {"min_seal_suite": "absent", "min_tls_kx": "absent"},
+          "floors": {"min_seal_suite": 1, "min_tls_kx": "classical"}
+        },
+        {
+          "client_floor_json": "{}",
+          "outcome": {"min_seal_suite": "absent", "min_tls_kx": "absent"},
+          "floors": {"min_seal_suite": 1, "min_tls_kx": "classical"}
+        }
+      ]
+    },
+    {
+      "name": "an_absent_member_keeps_its_floor",
+      "start": {"min_seal_suite": 1, "min_tls_kx": "classical"},
+      "documents": [
+        {
+          "client_floor_json": "{\"min_tls_kx\":\"hybrid\"}",
+          "outcome": {"min_seal_suite": "absent", "min_tls_kx": "raised"},
+          "floors": {"min_seal_suite": 1, "min_tls_kx": "hybrid"}
+        },
+        {
+          "client_floor_json": "{\"min_seal_suite\":2}",
+          "outcome": {"min_seal_suite": "raised", "min_tls_kx": "absent"},
+          "floors": {"min_seal_suite": 2, "min_tls_kx": "hybrid"}
+        }
+      ]
+    },
+    {
+      "name": "the_floor_already_held_is_kept",
+      "start": {"min_seal_suite": 2, "min_tls_kx": "hybrid"},
+      "documents": [
+        {
+          "client_floor_json": "{\"min_seal_suite\":2,\"min_tls_kx\":\"hybrid\"}",
+          "outcome": {"min_seal_suite": "kept", "min_tls_kx": "kept"},
+          "floors": {"min_seal_suite": 2, "min_tls_kx": "hybrid"}
+        }
+      ]
+    },
+    {
+      "name": "an_unknown_or_reserved_suite_is_refused_alone",
+      "start": {"min_seal_suite": 1, "min_tls_kx": "classical"},
+      "documents": [
+        {
+          "client_floor_json": "{\"min_seal_suite\":30583,\"min_tls_kx\":\"hybrid\"}",
+          "outcome": {"min_seal_suite": "refused", "min_tls_kx": "raised"},
+          "floors": {"min_seal_suite": 1, "min_tls_kx": "hybrid"}
+        },
+        {
+          "client_floor_json": "{\"min_seal_suite\":3}",
+          "outcome": {"min_seal_suite": "refused", "min_tls_kx": "absent"},
+          "floors": {"min_seal_suite": 1, "min_tls_kx": "hybrid"}
+        }
+      ]
+    },
+    {
+      "name": "an_unknown_key_exchange_name_is_refused_alone",
+      "start": {"min_seal_suite": 1, "min_tls_kx": "classical"},
+      "documents": [
+        {
+          "client_floor_json": "{\"min_seal_suite\":2,\"min_tls_kx\":\"hybrid-1024\"}",
+          "outcome": {"min_seal_suite": "raised", "min_tls_kx": "refused"},
+          "floors": {"min_seal_suite": 2, "min_tls_kx": "classical"}
+        },
+        {
+          "client_floor_json": "{\"min_tls_kx\":\"Hybrid\"}",
+          "outcome": {"min_seal_suite": "absent", "min_tls_kx": "refused"},
+          "floors": {"min_seal_suite": 2, "min_tls_kx": "classical"}
+        }
+      ]
+    }
+  ],
+  "server": [
+    {
+      "name": "both_unset_serve_no_member",
+      "env": {},
+      "client_floor_json": null
+    },
+    {
+      "name": "empty_values_are_unset",
+      "env": {"WARREN_CLIENT_MIN_SEAL_SUITE": "", "WARREN_CLIENT_MIN_TLS_KX": ""},
+      "client_floor_json": null
+    },
+    {
+      "name": "the_key_exchange_floor_alone",
+      "env": {"WARREN_CLIENT_MIN_TLS_KX": "hybrid"},
+      "client_floor_json": "{\"min_tls_kx\":\"hybrid\"}"
+    },
+    {
+      "name": "the_seal_floor_alone",
+      "env": {"WARREN_CLIENT_MIN_SEAL_SUITE": "2"},
+      "client_floor_json": "{\"min_seal_suite\":2}"
+    },
+    {
+      "name": "both_floors",
+      "env": {"WARREN_CLIENT_MIN_SEAL_SUITE": "2", "WARREN_CLIENT_MIN_TLS_KX": "hybrid"},
+      "client_floor_json": "{\"min_seal_suite\":2,\"min_tls_kx\":\"hybrid\"}"
+    },
+    {
+      "name": "a_reserved_suite_refuses_the_start",
+      "env": {"WARREN_CLIENT_MIN_SEAL_SUITE": "3"},
+      "start_refused": true
+    },
+    {
+      "name": "a_suite_with_a_leading_zero_refuses_the_start",
+      "env": {"WARREN_CLIENT_MIN_SEAL_SUITE": "02"},
+      "start_refused": true
+    },
+    {
+      "name": "a_suite_that_is_not_a_number_refuses_the_start",
+      "env": {"WARREN_CLIENT_MIN_SEAL_SUITE": "xwing"},
+      "start_refused": true
+    },
+    {
+      "name": "an_unknown_key_exchange_name_refuses_the_start",
+      "env": {"WARREN_CLIENT_MIN_TLS_KX": "HYBRID"},
+      "start_refused": true
+    }
+  ]
+}
