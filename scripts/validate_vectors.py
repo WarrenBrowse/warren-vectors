@@ -1668,6 +1668,109 @@ def check_list_judge(name: str, data) -> None:
             errors.append(f"{name}: {label} is malformed ({exc!r})")
 
 
+def _read_varint(data: bytes, at: int) -> tuple[int, int]:
+    """A postcard (LEB128) unsigned varint at `at`: its value and the index
+    after it."""
+    value, shift = 0, 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            return value, at
+        shift += 7
+
+
+def check_route_admission_v2(name: str, data) -> None:
+    """Checks the route admission v2 vector against what the standard library
+    can recompute without an ML-KEM implementation: the key seed derivation,
+    the blob layout (suite id, key id, KEM ciphertext, sealed secret) and its
+    length from the suite, the associated data, the identifiers shared with
+    route_admission_v1.json, the shape of every refused case, and the control
+    messages, whose parts must join back into the registration body. The
+    X-Wing opening itself is replayed by the engine test
+    (warrenguard `route_admission_v2_vectors.rs`)."""
+    try:
+        suite = data["suite"]
+        suite_id, ct_len = suite["kem_suite_id"], suite["kem_ct_len"]
+        sealed_len = data["sealed_len"]
+        if data.get("version") != 2 or suite_id != 2 or ct_len != 1120:
+            errors.append(f"{name}: version 2 under suite 0x0002 with a 1120-byte KEM ciphertext")
+            return
+        if sealed_len != 3 + ct_len + 48:
+            errors.append(f"{name}: sealed_len is not suite || key_id || ciphertext || sealed secret")
+        kem = data["kem_key"]
+        key_id = kem["key_id"]
+        info = b"warren/route-kem/v2" + bytes([key_id])
+        if kem["hkdf_info_hex"] != info.hex() or kem["hkdf_salt_hex"] != "":
+            errors.append(f"{name}: kem_key info is not 'warren/route-kem/v2' || key_id under an empty salt")
+        seed = _hkdf_sha256(bytes.fromhex(kem["signing_seed_hex"]), b"", info, 32)
+        if kem["xwing_seed_hex"] != seed.hex():
+            errors.append(f"{name}: xwing_seed_hex is not HKDF-SHA256 of the signing seed")
+        if len(bytes.fromhex(kem["pk_hex"])) != suite["public_key_len"]:
+            errors.append(f"{name}: pk_hex is not the suite's public key length")
+        header = suite_id.to_bytes(2, "big") + bytes([key_id])
+        for seal, label, bound_key in (
+            ("anchor_seal", "warren/route-anchor/v2", "serial_hex"),
+            ("locator_seal", "warren/route-locator/v2", "exit_id_hex"),
+        ):
+            s = data[seal]
+            sealed = bytes.fromhex(s["sealed_hex"])
+            ct, secret = bytes.fromhex(s["kem_ct_hex"]), bytes.fromhex(s["sealed_secret_hex"])
+            if s["info_utf8"] != label:
+                errors.append(f"{name}: {seal} label is not {label}")
+            if sealed != header + ct + secret or len(ct) != ct_len or len(sealed) != sealed_len:
+                errors.append(f"{name}: {seal} is not suite || key_id || ciphertext || sealed secret")
+            if s["aad_hex"] != (label.encode() + bytes.fromhex(s[bound_key])).hex():
+                errors.append(f"{name}: {seal} associated data is not label || bound")
+        v1 = json.loads((ROOT / "route_admission_v1.json").read_text(encoding="utf-8"))
+        for key in ("anchor_ref_hex", "exit_id_hex", "route_serial_hex"):
+            if data["derived"][key] != v1["derived"][key]:
+                errors.append(f"{name}: derived {key} differs from route_admission_v1.json")
+        if data["anchor_secret_hex"] != v1["anchor_secret_hex"]:
+            errors.append(f"{name}: the anchor secret differs from route_admission_v1.json")
+        refusals = {"open", "unknown_key_id", "unsupported_suite", "malformed"}
+        for case in data["invalid_opens"]:
+            sealed = bytes.fromhex(case["sealed_hex"])
+            if case["refusal"] not in refusals or case["open_as"] not in ("anchor", "locator"):
+                errors.append(f"{name}: {case['name']} has an unknown refusal or opener")
+            parse_refused = case["refusal"] in ("unsupported_suite", "malformed")
+            if parse_refused == (len(sealed) == sealed_len and sealed[:2] == header[:2]):
+                errors.append(f"{name}: {case['name']} is refused at parse only if its shape is wrong")
+        control = data["control"]
+        request = bytes.fromhex(control["route_request"]["bytes_hex"])
+        if request[:3] != bytes([0xC0, 0x03, 22]) or control["route_request"]["discriminant"] != 22:
+            errors.append(f"{name}: the v2 route request is not control /v3 discriminant 22")
+        if bytes.fromhex(data["locator_seal"]["sealed_hex"]) not in request:
+            errors.append(f"{name}: the v2 route request does not carry the locator")
+        reg = control["anchor_registration"]
+        body = bytes.fromhex(reg["body_hex"])
+        if bytes.fromhex(data["anchor_seal"]["sealed_hex"]) not in body:
+            errors.append(f"{name}: the registration body does not carry the anchor blob")
+        parts = reg["parts"]
+        if not 0 < len(parts) <= reg["max_parts"]:
+            errors.append(f"{name}: the registration takes 1 to max_parts parts")
+        joined = b""
+        for index, part in enumerate(parts):
+            raw = bytes.fromhex(part["bytes_hex"])
+            if raw[:3] != bytes([0xC0, 0x03, 23]) or part["discriminant"] != 23:
+                errors.append(f"{name}: part {index} is not control /v3 discriminant 23")
+                return
+            request_id, at = _read_varint(raw, 3)
+            got_index, count = raw[at], raw[at + 1]
+            length, at = _read_varint(raw, at + 2)
+            chunk = raw[at:]
+            if (request_id, got_index, count) != (reg["request_id"], index, len(parts)):
+                errors.append(f"{name}: part {index} names another request, index or count")
+            if len(chunk) != length or not 0 < length <= reg["part_len"]:
+                errors.append(f"{name}: part {index} carries 1 to part_len bytes, length-prefixed")
+            joined += chunk
+        if joined != body:
+            errors.append(f"{name}: the parts do not join back into the registration body")
+    except (KeyError, TypeError, ValueError, IndexError) as exc:
+        errors.append(f"{name}: malformed ({exc!r})")
+
+
 def main() -> int:
     vector_files = sorted(ROOT.glob("*.json"))
     if not vector_files:
@@ -1701,6 +1804,8 @@ def main() -> int:
             check_route_admission(file.name, data)
         if file.name == "route_kem_signature_v1.json":
             check_route_kem_signature(file.name, data)
+        if file.name == "route_admission_v2.json":
+            check_route_admission_v2(file.name, data)
         if file.name == "device_revocation_v1.json":
             check_device_revocation(file.name, data)
         if file.name == "bip39_wordlists_v1.json":
